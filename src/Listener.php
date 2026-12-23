@@ -152,10 +152,40 @@ final class Listener
 
     public function tick(): bool
     {
+        return $this->process($this->waitForSockets());
+    }
+
+    /**
+     * Attend des donnees, sans rien traiter. Separe de process() pour que l'hote puisse mesurer
+     * le travail du transport sans compter l'attente.
+     *
+     * @return array<int, Socket> sockets lisibles, a passer a process()
+     */
+    public function waitForSockets(int $timeoutMicros = 50): array
+    {
+        if ($this->closed) {
+            return [];
+        }
+        $read = $this->sockets;
+        $write = null;
+        $except = null;
+        $changed = @socket_select($read, $write, $except, 0, $timeoutMicros);
+        return $changed !== false && $changed > 0 ? $read : [];
+    }
+
+    /**
+     * Traite les sockets lisibles, puis les connexions (acquittements, envois, retransmissions).
+     *
+     * @param array<int, Socket> $readable
+     */
+    public function process(array $readable): bool
+    {
         if ($this->closed) {
             return false;
         }
-        $this->selectSockets(50);
+        foreach ($readable as $id => $socket) {
+            $this->socketHandlers[$id]();
+        }
         $this->tickConnections();
         return true;
     }
@@ -173,19 +203,6 @@ final class Listener
                 unset($this->sockets[$socketId]);
             }
             $this->closed = true;
-        }
-    }
-
-    private function selectSockets(int $timeout): void
-    {
-        $read = $this->sockets;
-        $write = null;
-        $except = null;
-        $changed = @socket_select($read, $write, $except, 0, $timeout);
-        if ($changed !== false && $changed > 0) {
-            foreach ($read as $id => $socket) {
-                $this->socketHandlers[$id]();
-            }
         }
     }
 
